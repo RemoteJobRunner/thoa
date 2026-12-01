@@ -57,6 +57,21 @@ def _extract_tools(env_string: str, limit: int = 3) -> str:
         return ""
 
 
+OCI_IMAGE = "oci_image"
+
+
+def _image_without_digest(env_string: str) -> str:
+    """registry/repo[:tag] of a pinned image reference (registry/repo[:tag]@sha256:...)."""
+    return env_string.split("@", 1)[0]
+
+
+def _summary(env: dict) -> str:
+    """What the environment holds: its image, or its first conda tools."""
+    if env.get("env_type") == OCI_IMAGE:
+        return _image_without_digest(env.get("env_string", ""))
+    return _extract_tools(env.get("env_string", ""))
+
+
 @app.command("list")
 def list_(
     n: int = typer.Option(None, "--number", "-n", help="Number of environments to display."),
@@ -80,7 +95,7 @@ def list_(
         table.add_column("Type", style="magenta")
         table.add_column("Status", no_wrap=True)
         table.add_column("Created", style="blue")
-        table.add_column("Tools")
+        table.add_column("Tools / Image")
 
         for env in envs:
             table.add_row(
@@ -88,7 +103,7 @@ def list_(
                 env.get("env_type", ""),
                 _status_text(env.get("env_status", "")),
                 _fmt_ts(env.get("created_at", "")),
-                _extract_tools(env.get("env_string", "")),
+                _summary(env),
             )
 
         console.print(table)
@@ -129,12 +144,19 @@ def show(
         info.add_row("Security", env.get("security_status", ""))
         info.add_row("Created",  _fmt_ts(env.get("created_at", "")))
         info.add_row("Updated",  _fmt_ts(env.get("updated_at", "")))
+        env_string = env.get("env_string", "")
+        if env.get("env_type") == OCI_IMAGE:
+            # The image as the user named it, the digest it is pinned to, and THOA's copy.
+            info.add_row("Image",      _image_without_digest(env_string))
+            info.add_row("Digest",     env_string.partition("@")[2])
+            info.add_row("THOA copy",  env.get("image_reference") or "not imported yet")
 
         console.print(Panel(info, title="[bold green]Environment[/bold green]", expand=False))
 
         # ── Environment string (full YAML) ────────────────────────────
-        env_string = env.get("env_string", "")
-        if env_string:
+        if env.get("env_type") == OCI_IMAGE:
+            pass  # an image has no spec beyond its reference, shown above
+        elif env_string:
             console.print(Panel(
                 env_string.strip(),
                 title="[bold cyan]Environment Spec (YAML)[/bold cyan]",

@@ -66,7 +66,12 @@ def run_cmd(
         None, "--env-source", help="Path to an environment file (.yml or .txt), or 'use-current' to capture the active conda/venv/Python environment."
     ),
     env_id: Optional[str] = typer.Option(
-        None, "--env-id", help="UUID of an existing environment to reuse. --tools, --env-source and --env-id are mutually exclusive."
+        None, "--env-id", help="UUID of an existing environment to reuse. --tools, --env-source, --env-id and --image are mutually exclusive."
+    ),
+    image: Optional[str] = typer.Option(
+        None, "--image", help="Run in an existing public container image, as it is "
+        "(e.g. ubuntu:22.04, quay.io/biocontainers/samtools:1.19--h50ea8bc_0, docker://...). "
+        "Docker Hub, ghcr.io and quay.io are supported. The image is pinned to its current digest."
     ),
     cmd: str = typer.Option(
         ..., "--cmd", help="The command to run inside the job environment."
@@ -113,12 +118,12 @@ def run_cmd(
     has_input_data = bool(inputs) or bool(input_dataset)
 
     """Run the job with the given configuration using the Bioconda-based execution environment."""
-    # Mutual exclusion: at most one of --tools, --env-source, --env-id. With none, the job uses the base environment.
-    env_options = [("--tools", bool(tools)), ("--env-source", bool(env_source)), ("--env-id", bool(env_id))]
+    # Mutual exclusion: at most one of --tools, --env-source, --env-id, --image. With none, the job uses the base environment.
+    env_options = [("--tools", bool(tools)), ("--env-source", bool(env_source)), ("--env-id", bool(env_id)), ("--image", bool(image))]
     provided = [name for name, given in env_options if given]
     if len(provided) > 1:
         console.print(
-            f"[bold red]Error:[/bold red] {' and '.join(provided)} are mutually exclusive. Please specify only one of --tools, --env-source, or --env-id."
+            f"[bold red]Error:[/bold red] {' and '.join(provided)} are mutually exclusive. Please specify only one of --tools, --env-source, --env-id or --image."
         )
         raise typer.Exit(code=1)
 
@@ -133,6 +138,7 @@ def run_cmd(
         tools=tools,
         env_source=env_source,
         env_id=env_id,
+        image=image,
         cmd=cmd,
         download_path=download_path,
         run_async=run_async,

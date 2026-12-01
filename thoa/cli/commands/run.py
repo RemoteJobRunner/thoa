@@ -221,6 +221,7 @@ def _run_job(
     tools: Optional[List[str]] = None,
     env_source: Optional[str] = None,
     env_id: Optional[str] = None,
+    image: Optional[str] = None,
     cmd: str = "",
     download_path: Optional[str] = None,
     run_async: bool = False,
@@ -354,6 +355,7 @@ def _run_job(
         storage=storage,
         tools=tools,
         env_source=env_source,
+        image=image,
         cmd=cmd,
         download_path=download_path,
         run_async=run_async,
@@ -363,7 +365,7 @@ def _run_job(
         verbose=verbose,
     )
 
-    if not (tools or env_source or env_id):
+    if not (tools or env_source or env_id or image):
         console.print(
             "[yellow]No --tools, --env-source or --env-id given: using the base environment "
             "(conda-forge and bioconda channels, no packages).[/yellow]"
@@ -437,6 +439,15 @@ def _run_job(
                 raise typer.Exit(code=1)
             environment_details = env_results[0] if isinstance(env_results, list) else env_results
         console.print(f"[green]Using existing environment[/green] [cyan]{env_id}[/cyan] (status: {environment_details.get('env_status', '?')})")
+    elif image:
+        # The server resolves the image to its current digest and imports it as it is.
+        with console.status("Resolving image", spinner="dots12"):
+            environment_details = api_client.post("/environments", json={"env_type": "oci_image", "env_string": image})
+        if not environment_details:
+            console.print(f"[bold red]Can't use image {image}; see the server's message above.[/bold red]")
+            raise typer.Exit(code=1)
+        reference, _, digest = environment_details.get("env_string", "").rpartition("@")
+        console.print(f"[green]Using image[/green] [cyan]{reference}[/cyan] pinned to [cyan]{digest}[/cyan]")
     else:
         with console.status("Packaging Environment", spinner="dots12"):
             tool_list = tools.split(",") if tools else []

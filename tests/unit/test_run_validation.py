@@ -505,3 +505,56 @@ def test_run_with_an_image_the_server_refuses_creates_no_job():
     assert "Can't use image" in result.output
     posted = [c.args[0] for c in mock_api.post.call_args_list]
     assert "/jobs" not in posted
+
+
+# --------------------------------------------------------------------- --output
+
+@pytest.mark.parametrize("values, expected", [
+    (None, ("/w", None)),
+    ([], ("/w", None)),
+    (["results"], ("/w/results", None)),
+    (["/abs/out"], ("/abs/out", None)),
+    (["results", "logs/*.log"], ("/w", ["/w/results", "/w/logs/*.log"])),
+    (["**/*.bam"], ("/w", ["/w/**/*.bam"])),
+    (["run[12]/out"], ("/w", ["/w/run[12]/out"])),
+])
+def test_resolve_outputs(values, expected):
+    from thoa.cli.commands.run import resolve_outputs
+
+    assert resolve_outputs(values, cwd="/w") == expected
+
+
+def _job_payloads(mock_api):
+    post = next(c.kwargs["json"] for c in mock_api.post.call_args_list if c.args[0] == "/jobs")
+    put = next(c.kwargs["json"] for c in mock_api.put.call_args_list if c.args[0].startswith("/jobs/"))
+    return post, put
+
+
+def test_several_outputs_and_globs_are_declared(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash", "-o", "results", "-o", "logs/*.log"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] == [str(tmp_path / "results"), str(tmp_path / "logs/*.log")]
+    assert put["output_directory"] == str(tmp_path)
+
+
+def test_one_output_directory_keeps_its_old_meaning(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash", "-o", "results"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] is None
+    assert put["output_directory"] == str(tmp_path / "results")
+
+
+def test_no_output_collects_the_current_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] is None
+    assert put["output_directory"] == str(tmp_path)

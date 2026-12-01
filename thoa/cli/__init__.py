@@ -39,14 +39,11 @@ def run_cmd(
         None, "--input-dataset", hidden=True,
         help="Deprecated: pass the dataset id to --input instead.",
     ),
-    output: Path = typer.Option(
-        "./", "--output", "-o", help="Output files or directories to download after job completion. "
-        "Use multiple --outputs flags or specify globs like path/*. Defaults to current working directory.",
-        resolve_path=True,
-        writable=True,
-        dir_okay=True,
-        file_okay=False,
-        exists=False
+    output: Optional[List[str]] = typer.Option(
+        None, "--output", "-o", help="What the job produces, collected and downloaded when it ends. "
+        "Defaults to everything in the current directory. One directory: its files land directly in --download-dir. "
+        "Several files, directories or globs (repeat -o; quote globs, e.g. -o 'logs/*.log', ** for any depth): "
+        "only those are collected, keeping their paths relative to the current directory.",
     ),
     n_cores: Optional[int] = typer.Option(
         16, "--n-cores", help="Number of CPU cores to allocate for the job. Defaults to 16."

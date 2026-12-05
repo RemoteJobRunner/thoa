@@ -57,6 +57,26 @@ from thoa.core.reconnect import JobReconnector
 max_threads = min(32, os.cpu_count() * 2)
 
 
+_GLOB_CHARS = set("*?[")
+
+
+def resolve_outputs(output: Optional[List[str]], cwd: str) -> tuple[str, Optional[List[str]]]:
+    """(output_directory, output_paths) for the job, from the -o values.
+
+    - none: everything under the current directory, as before;
+    - one directory, no glob: that directory, as before (its files land directly in
+      --download-dir);
+    - several, or any glob: declared outputs, absolute; the job collects only those, and
+      the output directory is the current directory, so downloads keep their paths
+      relative to it."""
+    values = [os.path.abspath(os.path.join(cwd, os.path.expanduser(v))) for v in (output or [])]
+    if not values:
+        return cwd, None
+    if len(values) == 1 and not (_GLOB_CHARS & set(values[0])):
+        return values[0], None
+    return cwd, values
+
+
 def _existing_input_totals(specs) -> tuple[int, int]:
     """(file count, bytes) of dataset and file id inputs, for the dry-run summary.
 
@@ -221,6 +241,7 @@ def _run_job(
     tools: Optional[List[str]] = None,
     env_source: Optional[str] = None,
     env_id: Optional[str] = None,
+    image: Optional[str] = None,
     cmd: str = "",
     download_path: Optional[str] = None,
     run_async: bool = False,
@@ -354,6 +375,7 @@ def _run_job(
         storage=storage,
         tools=tools,
         env_source=env_source,
+        image=image,
         cmd=cmd,
         download_path=download_path,
         run_async=run_async,
@@ -363,7 +385,7 @@ def _run_job(
         verbose=verbose,
     )
 
-    if not (tools or env_source or env_id):
+    if not (tools or env_source or env_id or image):
         console.print(
             "[yellow]No --tools, --env-source or --env-id given: using the base environment "
             "(conda-forge and bioconda channels, no packages).[/yellow]"
@@ -437,6 +459,15 @@ def _run_job(
                 raise typer.Exit(code=1)
             environment_details = env_results[0] if isinstance(env_results, list) else env_results
         console.print(f"[green]Using existing environment[/green] [cyan]{env_id}[/cyan] (status: {environment_details.get('env_status', '?')})")
+    elif image:
+        # The server resolves the image to its current digest and imports it as it is.
+        with console.status("Resolving image", spinner="dots12"):
+            environment_details = api_client.post("/environments", json={"env_type": "oci_image", "env_string": image})
+        if not environment_details:
+            console.print(f"[bold red]Can't use image {image}; see the server's message above.[/bold red]")
+            raise typer.Exit(code=1)
+        reference, _, digest = environment_details.get("env_string", "").rpartition("@")
+        console.print(f"[green]Using image[/green] [cyan]{reference}[/cyan] pinned to [cyan]{digest}[/cyan]")
     else:
         with console.status("Packaging Environment", spinner="dots12"):
             tool_list = tools.split(",") if tools else []
@@ -476,6 +507,7 @@ def _run_job(
         current_working_directory = str(Path.cwd())
         client_home = str(Path.home())
 
+        output_directory, output_paths = resolve_outputs(output, cwd=str(current_working_directory))
         job_response = api_client.post("/jobs", json={
             "requested_ram": ram,
             "requested_cpu": n_cores,
@@ -488,6 +520,7 @@ def _run_job(
             "strict": strict,
             "max_attempts": max_attempts,
             "disable_preflight": disable_preflight,
+            "output_paths": output_paths,
         })
 
         if job_response is None:
@@ -500,7 +533,7 @@ def _run_job(
             "environment_public_id": environment_details["public_id"],
             "current_working_directory": str(current_working_directory),
             "download_directory": str(download_path),
-            "output_directory": str(output),
+            "output_directory": output_directory,
         }
 
         updated_job_response = api_client.put(
@@ -858,7 +891,7 @@ def _run_job(
 
             for link in output_links:
 
-                remote_output_path_parent = Path(output)
+                remote_output_path_parent = Path(output_directory)
                 local_output_path = Path(download_path) 
 
                 remote_link_path = Path(link.get("client_path"))

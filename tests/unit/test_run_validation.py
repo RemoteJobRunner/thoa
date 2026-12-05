@@ -32,6 +32,8 @@ def test_run_rejects_more_than_1000_files(tmp_path):
     ["--tools", "bwa", "--env-id", "11111111-1111-1111-1111-111111111111"],
     ["--tools", "bwa", "--env-source", "environment.yml"],
     ["--env-source", "environment.yml", "--env-id", "11111111-1111-1111-1111-111111111111"],
+    ["--image", "ubuntu:22.04", "--tools", "bwa"],
+    ["--image", "ubuntu:22.04", "--env-id", "11111111-1111-1111-1111-111111111111"],
 ])
 def test_run_rejects_more_than_one_env_option(env_args):
     mock_api = MagicMock()
@@ -446,3 +448,113 @@ def test_dry_run_rejected_by_resource_validation_exits_nonzero():
     assert "Failed" in result.output
     # The estimate wasn't fetched, so don't blame it on missing VM sizes.
     assert "no matching VMs" not in result.output
+
+
+DIGEST = "sha256:" + "c" * 64
+
+
+def _run_with_image(environment_response):
+    def api_post_side_effect(path, **kwargs):
+        if path == "/environments":
+            return environment_response
+        if path == "/scripts":
+            return {"public_id": "script-img"}
+        if path == "/jobs":
+            return {"public_id": "job-img"}
+        return {}
+
+    mock_api = MagicMock()
+    mock_api.post.side_effect = api_post_side_effect
+    mock_api.put.return_value = {"public_id": "job-img"}
+    mock_api.get.side_effect = lambda path, **kwargs: {"valid": True} if path == "/users/validate_job_request" else {}
+    mock_time = MagicMock()
+    mock_time.time.return_value = 0.0
+
+    with patch("thoa.cli.commands.run.api_client", mock_api), \
+         patch("thoa.core.job_utils.api_client", mock_api), \
+         patch("thoa.cli.commands.run.time", mock_time):
+        result = runner.invoke(app, [
+            "run", "--image", "docker://quay.io/biocontainers/samtools:1.19--h50ea8bc_0",
+            "--cmd", "samtools --version", "--run-async",
+        ])
+    return result, mock_api
+
+
+def test_run_with_an_image_creates_an_image_environment_and_shows_its_digest():
+    result, mock_api = _run_with_image({
+        "public_id": "env-img",
+        "env_type": "oci_image",
+        "env_string": f"quay.io/biocontainers/samtools:1.19--h50ea8bc_0@{DIGEST}",
+    })
+
+    assert result.exit_code == 0, result.output
+    env_calls = [c for c in mock_api.post.call_args_list if c.args[0] == "/environments"]
+    assert [c.kwargs["json"] for c in env_calls] == [
+        {"env_type": "oci_image", "env_string": "docker://quay.io/biocontainers/samtools:1.19--h50ea8bc_0"},
+    ]
+    assert DIGEST in result.output
+    assert "base environment" not in result.output
+    attached = [c.kwargs["json"].get("environment_public_id") for c in mock_api.put.call_args_list if "json" in c.kwargs]
+    assert "env-img" in attached
+
+
+def test_run_with_an_image_the_server_refuses_creates_no_job():
+    result, mock_api = _run_with_image(None)  # the API client already printed the server's message
+
+    assert result.exit_code == 1, result.output
+    assert "Can't use image" in result.output
+    posted = [c.args[0] for c in mock_api.post.call_args_list]
+    assert "/jobs" not in posted
+
+
+# --------------------------------------------------------------------- --output
+
+@pytest.mark.parametrize("values, expected", [
+    (None, ("/w", None)),
+    ([], ("/w", None)),
+    (["results"], ("/w/results", None)),
+    (["/abs/out"], ("/abs/out", None)),
+    (["results", "logs/*.log"], ("/w", ["/w/results", "/w/logs/*.log"])),
+    (["**/*.bam"], ("/w", ["/w/**/*.bam"])),
+    (["run[12]/out"], ("/w", ["/w/run[12]/out"])),
+])
+def test_resolve_outputs(values, expected):
+    from thoa.cli.commands.run import resolve_outputs
+
+    assert resolve_outputs(values, cwd="/w") == expected
+
+
+def _job_payloads(mock_api):
+    post = next(c.kwargs["json"] for c in mock_api.post.call_args_list if c.args[0] == "/jobs")
+    put = next(c.kwargs["json"] for c in mock_api.put.call_args_list if c.args[0].startswith("/jobs/"))
+    return post, put
+
+
+def test_several_outputs_and_globs_are_declared(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash", "-o", "results", "-o", "logs/*.log"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] == [str(tmp_path / "results"), str(tmp_path / "logs/*.log")]
+    assert put["output_directory"] == str(tmp_path)
+
+
+def test_one_output_directory_keeps_its_old_meaning(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash", "-o", "results"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] is None
+    assert put["output_directory"] == str(tmp_path / "results")
+
+
+def test_no_output_collects_the_current_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result, mock_api = _run_without_env_options(["--tools", "bash"])
+
+    assert result.exit_code == 0, result.output
+    post, put = _job_payloads(mock_api)
+    assert post["output_paths"] is None
+    assert put["output_directory"] == str(tmp_path)

@@ -48,6 +48,7 @@ def print_config(
     job_description,
     dry_run,
     verbose,
+    image=None,
 ):
     config = {
         "Inputs": inputs,
@@ -58,6 +59,7 @@ def print_config(
         "Storage": f"{storage} GB" if storage else None,
         "Tools": tools,
         "Environment Source": env_source,
+        "Image": image,
         "Command": cmd,
         "Download Path": download_path,
         "Run Async": run_async,

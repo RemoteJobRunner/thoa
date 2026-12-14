@@ -1,6 +1,6 @@
 import typer
 import time
-from thoa.core.job_utils import list_jobs, current_job_status, find_job, print_job_detail
+from thoa.core.job_utils import list_jobs, current_job_status, find_job, print_job_detail, cancelled_message
 from thoa.core.job_status import JobStatus, TERMINAL_STATUSES
 from thoa.core.api_utils import api_client, StreamOutcome
 from thoa.core.reconnect import JobReconnector
@@ -64,6 +64,8 @@ def _attach(job_id: str) -> None:
 
     if status in TERMINAL_STATUSES:
         console.print(f"Job [cyan]{job_id}[/cyan] already [bold]{status}[/bold].")
+        if job.get("cancellation_reason"):
+            console.print(f"[bold red]{job['cancellation_reason']}[/bold red]")
         return
 
     if status != JobStatus.RUNNING:
@@ -74,10 +76,14 @@ def _attach(job_id: str) -> None:
 
         if status in TERMINAL_STATUSES:
             console.print(f"Job [cyan]{job_id}[/cyan] ended with status [bold]{status}[/bold].")
+            if status == JobStatus.CANCELLED and (reason := (find_job(job_id) or {}).get("cancellation_reason")):
+                console.print(f"[bold red]{reason}[/bold red]")
             return
 
     outcome = api_client.stream_logs_blocking(job_id, from_id="0-0")
 
+    if outcome == StreamOutcome.CANCELLED:
+        console.print(f"[bold red]{cancelled_message(find_job(job_id))}[/bold red]")
     if outcome == StreamOutcome.UNAVAILABLE:
         raise typer.Exit(code=1)
 

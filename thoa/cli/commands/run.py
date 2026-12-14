@@ -31,6 +31,8 @@ from thoa.core.job_utils import (
     hash_all,
     file_sizes_in_bytes,
     current_job_status,
+    cancelled_message,
+    find_job,
     max_threads,
     console
 )
@@ -685,6 +687,13 @@ def _run_job(
         result = api_client.get(f"/jobs/{job_public_id}/attempts")
         return result if isinstance(result, list) else []
 
+    def _exit_if_cancelled() -> None:
+        """A cancelled job gets no further attempts: say why and stop."""
+        job = find_job(job_public_id) or {}
+        if job.get("status") == JobStatus.CANCELLED:
+            console.print(f"[bold red]{cancelled_message(job)}[/bold red]")
+            raise typer.Exit(code=1)
+
     def _poll_attempt_outcome(attempt_public_id: str) -> StreamOutcome:
         """Follow an attempt to its end when live logs are unavailable."""
         with _status("Following job status instead"):
@@ -760,12 +769,14 @@ def _run_job(
         if current_job_status(job_public_id) == JobStatus.CRASHED:
             console.print(f"[red]{CRASHED_MESSAGE}[/red]")
             raise typer.Exit(code=1)
+        _exit_if_cancelled()
 
         outcome = _stream_attempt(next_attempt)
         final_succeeded = outcome == StreamOutcome.SUCCEEDED
 
         if final_succeeded:
             break
+        _exit_if_cancelled()
 
         if current_job_status(job_public_id) == JobStatus.CRASHED:
             console.print(f"[red]{CRASHED_MESSAGE}[/red]")

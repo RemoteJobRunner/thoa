@@ -22,10 +22,12 @@ class StreamOutcome(str, Enum):
 
     UNAVAILABLE means the stream broke, not that the attempt failed — the job
     keeps running on the backend, so callers must fall back to polling instead
-    of reporting a failure.
+    of reporting a failure. CANCELLED: callers say why, as Thoa may have
+    cancelled the job with a reason for the user.
     """
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     UNAVAILABLE = "unavailable"
 
 class ErrorReadouts: 
@@ -198,8 +200,7 @@ class ApiClient:
                         continue
 
                     if msg.get("event") == "cancelled":
-                        console.print("[bold red]Job was cancelled.[/bold red]")
-                        outcome = StreamOutcome.FAILED
+                        outcome = StreamOutcome.CANCELLED
                         await ws.close()
                         break
 

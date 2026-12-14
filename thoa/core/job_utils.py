@@ -180,6 +180,11 @@ def find_job(job_id: str):
     return results[0] if results else None
 
 
+def cancelled_message(job: dict | None) -> str:
+    """What to tell the owner about a cancelled job: Thoa's reason when Thoa cancelled it."""
+    return (job or {}).get("cancellation_reason") or "Job was cancelled."
+
+
 def current_job_status(job_id: str):
     """Fetch the current status of a job by its public ID."""
     
@@ -342,6 +347,7 @@ def print_job_detail(job_id: str):
         "Job Name": detail.get("name") or "—",
         "Job ID": str(detail.get("public_id", "")),
         "Status": str(detail.get("status") or "—"),
+        **({"Reason": detail["cancellation_reason"]} if detail.get("cancellation_reason") else {}),
         "Started": _fmt_timestamp_detail(started),
         "Finished": _fmt_timestamp_detail(finished),
         "Duration": _fmt_duration(started, finished),
